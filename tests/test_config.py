@@ -113,3 +113,35 @@ def test_embedding_model_mismatch_policy_is_in_the_settings_catalogue():
     spec = CATALOGUE.get("embedding_model_mismatch_policy")
     assert spec is not None, "embedding_model_mismatch_policy is missing from CATALOGUE"
     assert spec.allowed_values == ("warn", "refuse")
+
+
+# ── database_url ────────────────────────────────────────────────────────────
+
+
+def test_database_url_managed_postgres_form_is_normalized():
+    # Managed-Postgres hosts inject postgresql://...?sslmode=require;
+    # SQLAlchemy/asyncpg need the +asyncpg driver and the ssl spelling.
+    settings = Settings(
+        _env_file=None,
+        database_url="postgresql://app:secret@db.example.com:5432/app?sslmode=require",
+    )
+    assert (
+        settings.database_url
+        == "postgresql+asyncpg://app:secret@db.example.com:5432/app?ssl=require"
+    )
+
+
+def test_database_url_asyncpg_form_passes_through():
+    url = "postgresql+asyncpg://statewave:statewave@localhost:5432/statewave"
+    assert Settings(_env_file=None, database_url=url).database_url == url
+
+
+def test_database_url_falls_back_to_bare_database_url_env(monkeypatch):
+    monkeypatch.delenv("STATEWAVE_DATABASE_URL", raising=False)
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://app:secret@db.example.com:5432/app?sslmode=require"
+    )
+    assert (
+        Settings(_env_file=None).database_url
+        == "postgresql+asyncpg://app:secret@db.example.com:5432/app?ssl=require"
+    )

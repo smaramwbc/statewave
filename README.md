@@ -84,7 +84,7 @@ with StatewaveClient("http://localhost:8100") as sw:
     print(sw.get_context("user-42", task="answer pricing", max_tokens=1000).assembled_context)
 ```
 
-That's the loop: **ingest → compile → use** — ranked, token-bounded context with provenance. Run the server below, or [self-host with Docker](DOCKER.md) / [Helm](helm/). Full SDK docs: [statewave-py](https://github.com/smaramwbc/statewave-py) (Python) · [statewave-ts](https://github.com/smaramwbc/statewave-ts) (TypeScript).
+That's the loop: **ingest → compile → use** — ranked, token-bounded context with provenance. Run the server below, or [self-host with Docker](DOCKER.md) / [Helm](helm/) / [deploy on Floo](#deploy-on-floo). Full SDK docs: [statewave-py](https://github.com/smaramwbc/statewave-py) (Python) · [statewave-ts](https://github.com/smaramwbc/statewave-ts) (TypeScript).
 
 ## Use cases
 
@@ -140,6 +140,42 @@ STATEWAVE_LITELLM_EMBEDDING_MODEL=text-embedding-3-small
 Check `GET /readyz` to confirm your LLM key was picked up — if the `llm` check shows `"detail":"STATEWAVE_LITELLM_API_KEY is not set"`, the key isn't being read (re-check that `.env` sits next to `docker-compose.yml` and re-run `docker compose up -d`).
 
 See the full [getting started guide](https://github.com/smaramwbc/statewave-docs/blob/main/getting-started.md) for step-by-step setup including environment configuration.
+
+### Deploy on Floo
+
+[Floo](https://getfloo.com) builds this repo's `Dockerfile` and runs it with managed Postgres (pgvector included), so the API and its database deploy together. Add a `floo.app.toml` next to the `Dockerfile`:
+
+```toml
+[app]
+name = "statewave"
+access_mode = "public"
+
+[services.web]
+type = "web"
+path = "."
+port = 8100
+
+[managed.default]
+type = "postgres"
+```
+
+`access_mode = "public"` lets SDK and API clients reach the server, so set `STATEWAVE_API_KEY` before deploying. Floo injects the database connection as `DATABASE_URL`; Statewave accepts that form directly, and `start.sh` runs the Alembic migrations (including `CREATE EXTENSION vector`) on container start, the same as on Fly.
+
+```bash
+curl -fsSL https://getfloo.com/install.sh | bash
+floo auth login
+printf '%s' 'your-api-key' | floo env set STATEWAVE_API_KEY --stdin
+# Optional, for LLM-backed compile and semantic search:
+printf '%s' 'llm' | floo env set STATEWAVE_COMPILER_TYPE --stdin
+printf '%s' 'litellm' | floo env set STATEWAVE_EMBEDDING_PROVIDER --stdin
+printf '%s' 'your-provider-key' | floo env set STATEWAVE_LITELLM_API_KEY --stdin
+printf '%s' 'false' | floo env set STATEWAVE_BOOTSTRAP_DOCS_PACK --stdin
+floo deploy
+curl https://statewave.getfloo.app/healthz   # → {"status":"ok"}
+curl https://statewave.getfloo.app/readyz
+```
+
+This deploys the API service only; the admin console is a separate image and is not part of this setup. See the [Floo Postgres guide](https://getfloo.com/docs/guides/postgres) for database sizing and pgvector details.
 
 ## API
 

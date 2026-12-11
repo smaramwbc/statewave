@@ -20,17 +20,22 @@ _ALEMBIC_INI = Path(__file__).resolve().parent.parent.parent / "alembic.ini"
 
 
 def resolve_database_url(explicit: str | None = None) -> str:
-    """Resolve DB URL: explicit arg, env vars, then settings (.env)."""
+    """Resolve DB URL: explicit arg, env vars, then settings (.env).
+
+    Env-provided URLs go through the same normalization as Settings, so a
+    managed-Postgres ``postgresql://...?sslmode=require`` DATABASE_URL
+    reaches Alembic's async engine in asyncpg form.
+    """
     import os
 
-    if explicit is not None:
-        return explicit
-    if os.environ.get("STATEWAVE_DATABASE_URL"):
-        return os.environ["STATEWAVE_DATABASE_URL"]
-    if os.environ.get("DATABASE_URL"):
-        return os.environ["DATABASE_URL"]
-    from server.core.config import settings
+    from server.core.config import normalize_database_url, settings
 
+    if explicit is not None:
+        return normalize_database_url(explicit)
+    if os.environ.get("STATEWAVE_DATABASE_URL"):
+        return normalize_database_url(os.environ["STATEWAVE_DATABASE_URL"])
+    if os.environ.get("DATABASE_URL"):
+        return normalize_database_url(os.environ["DATABASE_URL"])
     return settings.database_url
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.parse
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
@@ -17,6 +18,34 @@ from server.core.webhook_events import parse_webhook_event_filter
 # has no `.env`. An empty value disables dotenv loading entirely.
 _ENV_FILE = os.getenv("STATEWAVE_ENV_FILE", ".env") or None
 
+_DEFAULT_DATABASE_URL = "postgresql+asyncpg://statewave:statewave@localhost:5432/statewave"
+
+
+def normalize_database_url(url: str) -> str:
+    """Adapt a managed-Postgres ``DATABASE_URL`` to the asyncpg form.
+
+    Hosted Postgres providers (Floo, Fly, Neon, ...) inject a plain
+    ``postgresql://...?sslmode=require`` URI. SQLAlchemy needs the
+    ``+asyncpg`` driver suffix to pick the async dialect, and asyncpg
+    spells the TLS knob ``ssl``, not libpq's ``sslmode``. URLs that are
+    already in asyncpg form (or not Postgres at all) pass through
+    unchanged apart from that one query-parameter rename.
+    """
+    if not url:
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme in ("postgres", "postgresql"):
+        parsed = parsed._replace(scheme="postgresql+asyncpg")
+    elif parsed.scheme != "postgresql+asyncpg":
+        return url
+    query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    if any(key == "sslmode" for key, _ in query) and not any(
+        key == "ssl" for key, _ in query
+    ):
+        query = [("ssl" if key == "sslmode" else key, value) for key, value in query]
+        parsed = parsed._replace(query=urllib.parse.urlencode(query))
+    return urllib.parse.urlunsplit(parsed)
+
 
 class Settings(BaseSettings):
     """Central configuration — populated from env vars or .env file."""
@@ -24,9 +53,18 @@ class Settings(BaseSettings):
     app_name: str = "statewave"
     debug: bool = False
 
-    # Postgres
-    database_url: str = "postgresql+asyncpg://statewave:statewave@localhost:5432/statewave"
+    # Postgres. STATEWAVE_DATABASE_URL wins; a bare DATABASE_URL (what
+    # managed-Postgres hosts inject) is the fallback, matching
+    # server.services.migrations.resolve_database_url.
+    database_url: str = Field(
+        default_factory=lambda: os.getenv("DATABASE_URL") or _DEFAULT_DATABASE_URL
+    )
     database_echo: bool = False
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_database_url(cls, value: str) -> str:
+        return normalize_database_url(value)
 
     # Server
     host: str = "0.0.0.0"
